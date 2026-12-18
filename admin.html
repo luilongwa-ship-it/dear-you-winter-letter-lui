@@ -113,7 +113,7 @@ body[data-scene=tree]{background:#040306}
 .photo-dialog button:focus-visible{outline:2px solid #9c7791;outline-offset:-2px;border-radius:3px}
 .upload-zone input{height:100%}
 @media(max-width:767px){.photo-dialog{padding:8px 12px}.photo-dialog .photo-view img{max-height:calc(var(--ui-visible-height,100vh) - 208px)}.photo-caption{font-size:12px}.photo-dialog .photo-navigation{gap:12px}}
-</style><style data-winter-source>.credit-footer{position:fixed;right:12px;bottom:8px;z-index:9;font-size:11px;line-height:1.4;padding:3px 8px;border-radius:999px;background:rgba(23,22,29,.52);color:rgba(231,226,233,.82);text-decoration:none;opacity:.76;transition:opacity 150ms ease}.credit-footer:hover,.credit-footer:focus-visible{opacity:1;text-decoration:underline}</style></head>
+</style></head>
 <body data-scene="tree">
 <header class="masthead"><span class="wordmark">冬日来信</span><div class="top-actions"><button id="replay-btn">重播</button><button id="pause-btn" aria-pressed="false">暂停</button><button id="photos-btn" hidden>照片</button><button id="sound-btn" aria-pressed="false">声音</button><button id="preview-btn">预览</button><button id="exit-preview" hidden>返回编辑</button><button id="clear-screen-btn" aria-pressed="false" title="隐藏操作界面，电脑按 Esc，手机轻点屏幕恢复">清屏</button></div></header>
 <main class="exhibition">
@@ -5001,21 +5001,50 @@ if(texture2D(uWindowMask,vWindowUv).g<.25)discard;`)},v.customProgramCacheKey=()
   let audio,audioGain,musicTimer,nextNote=0,noteIndex=0,musicVersion=0;
   function syncSound(){const active=!!musicTimer&&audio?.state==='running',button=$('sound-btn');button.textContent=state.music?'静音':'声音';button.setAttribute('aria-pressed',String(state.music));button.dataset.playback=active?'playing':state.music?'waiting':'muted';button.title=active?'关闭背景音乐':state.music?'音乐已开启，首次点击页面后播放；点此关闭':'开启背景音乐';}
   function rememberMusic(){try{localStorage.setItem(musicChoiceKey,state.music?'on':'off');}catch{}}
-  // ChatGPT (GPT-6.3 Astra 中) replacement scheduleMusic, 2026-12-18
-  // Jingle Bells music-box, 120 BPM, sleigh bells.
+  // Christmas Party Remix of Jingle Bells (public domain), 148 BPM, 32-bar (~52s) loop.
+  // Brass sawtooth lead, four-on-floor kick, snare+clap, bouncing bass, offbeat stabs, 16th sleigh bells, risers & +2 transpose climax.
   function scheduleMusic() {
     if (!audio || !audioGain || !musicTimer || audio.state === "closed") return;
-    const BPM = 120;
+    const BPM = 148;
     const beat = 60 / BPM;
-    const level = 1;
+    const stepDur = beat / 4; // 16th-note step (~0.10135s)
+    const TOTAL_STEPS = 512;  // 32 bars * 16 steps (~51.89s)
     let s = scheduleMusic.cache;
-    if (!s || s.ctx !== audio) {
-      const C  = [-24, -17, -12, -8, -5];
-      const F  = [-19, -12,  -7, -3,  0];
-      const G7 = [-17, -10, -11, -5, -1];
-      const C7 = [-24, -17, -14, -8, -5];
-      const D7 = [-22, -15, -12, -6, -3];
-      const phrase = [C, C, C, C7, F, C];
+    if (!s || s.ctx !== audio || s.out !== audioGain) {
+      // Master chain: gain 0.78 -> lowpass 10500 -> compressor -> soft limiter -> audioGain (0.9)
+      const master = audio.createGain();
+      master.gain.value = 0.78;
+      const lp = audio.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 10500;
+      lp.Q.value = 0.6;
+      const comp = audio.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 12;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.14;
+      const limiter = audio.createWaveShaper();
+      const curve = new Float32Array(2048);
+      const norm = Math.tanh(1.5);
+      for (let i = 0; i < 2048; i++) {
+        const x = (i / 1023.5) - 1;
+        curve[i] = Math.tanh(x * 1.5) / norm;
+      }
+      limiter.curve = curve;
+      limiter.oversample = "2x";
+      master.connect(lp);
+      lp.connect(comp);
+      comp.connect(limiter);
+      limiter.connect(audioGain);
+
+      // Shared 2-second white noise buffer for drums, sleigh bells, crash, and risers
+      const noiseLen = Math.floor(audio.sampleRate * 2);
+      const noise = audio.createBuffer(1, noiseLen, audio.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < noiseLen; i++) data[i] = Math.random() * 2 - 1;
+
+      // 16-bar Jingle Bells chorus melody in C (semitones relative to C5 = 523.25Hz), mapped to 16th-note steps
       const bars = [
         [[4,1], [4,1], [4,2]],
         [[4,1], [4,1], [4,2]],
@@ -5034,79 +5063,431 @@ if(texture2D(uWindowMask,vWindowUv).g<.25)discard;`)},v.customProgramCacheKey=()
         [[7,1], [7,1], [5,1], [2,1]],
         [[0,4]]
       ];
-      const notes = [];
-      bars.forEach((bar, barIndex) => {
-        let at = barIndex * 4;
-        for (const [n, beats] of bar) { notes.push({ at, n, beats }); at += beats; }
+      const melodyMap = new Map();
+      bars.forEach((bar, barIdx) => {
+        let pos = barIdx * 16;
+        for (const [semi, beats] of bar) {
+          melodyMap.set(pos, { semi, beats });
+          pos += Math.round(beats * 4);
+        }
       });
-      const noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
-      const data = noise.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-      s = scheduleMusic.cache = { ctx: audio, noise, notes, chords: [...phrase, D7, G7, ...phrase, G7, C] };
+
+      // Chords for 16 bars: bass root (relative to C5, so -36=C2, -31=F2, -34=D2, -29=G2) and stab triad (around C4..C5)
+      const C  = { bass: -36, fifth: -29, stab: [-12, -8, -5] };
+      const C7 = { bass: -36, fifth: -29, stab: [-12, -8, -5, -2] };
+      const F  = { bass: -31, fifth: -24, stab: [-7, -3, 0] };
+      const D7 = { bass: -34, fifth: -27, stab: [-10, -6, -3, 0] };
+      const G7 = { bass: -29, fifth: -22, stab: [-17, -13, -10, -7] };
+      const chords = [C, C, C, C7, F, C, D7, G7, C, C, C, C7, F, C, G7, C];
+
+      s = scheduleMusic.cache = { ctx: audio, out: audioGain, master, noise, melodyMap, chords };
     }
-    const hz = n => 523.25113 * 2 ** (n / 12);
-    function play(src, t, peak, dur, attack, filter) {
-      const g = audio.createGain();
-      const end = t + dur;
-      const p = peak * level;
-      src.connect(filter || g);
-      if (filter) filter.connect(g);
-      g.connect(audioGain);
-      g.gain.setValueAtTime(0.000001, t);
-      g.gain.exponentialRampToValueAtTime(p, t + attack);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.000001, p * 0.012), end);
-      src.start(t);
-      src.stop(end + 0.02);
-      src.onended = () => { src.disconnect(); g.disconnect(); if (filter) filter.disconnect(); };
-    }
-    function tone(freq, t, peak, dur, attack, type = "sine") {
+
+    const hz = semi => 523.25113 * (2 ** (semi / 12));
+    const cleanup = (src, nodes) => {
+      src.onended = () => {
+        try { src.disconnect(); } catch {}
+        for (const n of nodes) { try { n.disconnect(); } catch {} }
+      };
+    };
+
+    function playKick(t, gain = 0.72) {
       const osc = audio.createOscillator();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, t);
-      play(osc, t, peak, dur, attack);
+      const g = audio.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(155, t);
+      osc.frequency.exponentialRampToValueAtTime(43, t + 0.072);
+      osc.frequency.exponentialRampToValueAtTime(38, t + 0.2);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.21);
+      osc.connect(g);
+      g.connect(s.master);
+      osc.start(t);
+      osc.stop(t + 0.22);
+      cleanup(osc, [g]);
+
+      // Punchy click transient
+      const click = audio.createOscillator();
+      const cg = audio.createGain();
+      click.type = "triangle";
+      click.frequency.setValueAtTime(480, t);
+      click.frequency.exponentialRampToValueAtTime(110, t + 0.018);
+      cg.gain.setValueAtTime(gain * 0.35, t);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
+      click.connect(cg);
+      cg.connect(s.master);
+      click.start(t);
+      click.stop(t + 0.025);
+      cleanup(click, [cg]);
     }
-    function bells(t, v) {
+
+    function playSnare(t, gain = 0.34, pitchMul = 1) {
+      // Snare noise
       const src = audio.createBufferSource();
       src.buffer = s.noise;
-      const filter = audio.createBiquadFilter();
-      filter.type = "bandpass";
-      filter.frequency.value = 5300;
-      filter.Q.value = 1.7;
-      play(src, t, 0.033 * v, 0.095, 0.003, filter);
-      tone(2380, t, 0.009 * v, 0.115, 0.002);
-      tone(3270, t, 0.006 * v, 0.085, 0.002);
-      tone(4190, t, 0.004 * v, 0.075, 0.002);
+      const hp = audio.createBiquadFilter();
+      hp.type = "bandpass";
+      hp.frequency.setValueAtTime(2200 * pitchMul, t);
+      hp.Q.value = 0.85;
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(s.master);
+      src.start(t, (t * 7.3) % 1.2, 0.16);
+      cleanup(src, [hp, g]);
+
+      // Snare tonal body
+      const osc = audio.createOscillator();
+      const bg = audio.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(215 * pitchMul, t);
+      osc.frequency.exponentialRampToValueAtTime(125 * pitchMul, t + 0.055);
+      bg.gain.setValueAtTime(gain * 0.65, t);
+      bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+      osc.connect(bg);
+      bg.connect(s.master);
+      osc.start(t);
+      osc.stop(t + 0.095);
+      cleanup(osc, [bg]);
     }
+
+    function playClap(t, gain = 0.28) {
+      const offsets = [0, 0.011, 0.022, 0.032];
+      for (let i = 0; i < offsets.length; i++) {
+        const at = t + offsets[i];
+        const isTail = i === offsets.length - 1;
+        const dur = isTail ? 0.12 : 0.024;
+        const src = audio.createBufferSource();
+        src.buffer = s.noise;
+        const bp = audio.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1350, at);
+        bp.Q.value = 1.15;
+        const g = audio.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.linearRampToValueAtTime(gain * (isTail ? 0.95 : 0.72), at + 0.002);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(s.master);
+        src.start(at, (at * 11.7 + i * 0.19) % 1.4, dur + 0.015);
+        cleanup(src, [bp, g]);
+      }
+    }
+
+    function playHat(t, open, gain) {
+      const dur = open ? 0.125 : 0.038;
+      const src = audio.createBufferSource();
+      src.buffer = s.noise;
+      const hp = audio.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(open ? 7400 : 8800, t);
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(s.master);
+      src.start(t, (t * 5.9) % 1.4, dur + 0.015);
+      cleanup(src, [hp, g]);
+    }
+
+    function playSleigh(t, v) {
+      const src = audio.createBufferSource();
+      src.buffer = s.noise;
+      const bp = audio.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(6400, t);
+      bp.Q.value = 2.1;
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.068 * v, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(s.master);
+      src.start(t, (t * 13.1) % 1.5, 0.085);
+      cleanup(src, [bp, g]);
+
+      // Metallic shimmer ping on accented hits
+      if (v > 0.65) {
+        const osc = audio.createOscillator();
+        const og = audio.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(3520, t);
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.linearRampToValueAtTime(0.012 * v, t + 0.002);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+        osc.connect(og);
+        og.connect(s.master);
+        osc.start(t);
+        osc.stop(t + 0.072);
+        cleanup(osc, [og]);
+      }
+    }
+
+    function playCrash(t, gain = 0.24) {
+      const src = audio.createBufferSource();
+      src.buffer = s.noise;
+      const hp = audio.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(4800, t);
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(s.master);
+      src.start(t, 0.1, 1.2);
+      cleanup(src, [hp, g]);
+    }
+
+    function playRiser(t, dur, gain = 0.22) {
+      const src = audio.createBufferSource();
+      src.buffer = s.noise;
+      const bp = audio.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 2.4;
+      bp.frequency.setValueAtTime(380, t);
+      bp.frequency.exponentialRampToValueAtTime(6800, t + dur);
+      const g = audio.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + dur * 0.92);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.02);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(s.master);
+      src.start(t, 0.2, dur + 0.04);
+      cleanup(src, [bp, g]);
+    }
+
+    function playBass(t, semi, dur, energy) {
+      const freq = hz(semi);
+      const lp = audio.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.Q.value = 1.8;
+      lp.frequency.setValueAtTime(980 + energy * 320, t);
+      lp.frequency.exponentialRampToValueAtTime(220, t + Math.min(0.14, dur));
+      const g = audio.createGain();
+      const peak = 0.24 + energy * 0.04;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(peak * 0.45, t + dur * 0.65);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      lp.connect(g);
+      g.connect(s.master);
+
+      const saw = audio.createOscillator();
+      saw.type = "sawtooth";
+      saw.frequency.setValueAtTime(freq, t);
+      saw.connect(lp);
+
+      const sub = audio.createOscillator();
+      sub.type = "triangle";
+      sub.frequency.setValueAtTime(freq, t);
+      sub.connect(lp);
+
+      saw.start(t); sub.start(t);
+      saw.stop(t + dur + 0.02); sub.stop(t + dur + 0.02);
+      cleanup(saw, [lp, g]);
+      cleanup(sub, []);
+    }
+
+    function playStab(t, chordStab, transpose, energy) {
+      const dur = 0.135;
+      const lp = audio.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.Q.value = 1.2;
+      lp.frequency.setValueAtTime(1100, t);
+      lp.frequency.exponentialRampToValueAtTime(3400 + energy * 1200, t + 0.018);
+      lp.frequency.exponentialRampToValueAtTime(1400, t + dur);
+      const g = audio.createGain();
+      const peak = (0.068 + energy * 0.022) / Math.sqrt(chordStab.length);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      lp.connect(g);
+      g.connect(s.master);
+
+      for (let i = 0; i < chordStab.length; i++) {
+        const osc = audio.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(hz(chordStab[i] + transpose), t);
+        osc.detune.setValueAtTime((i - 1) * 5, t);
+        osc.connect(lp);
+        osc.start(t);
+        osc.stop(t + dur + 0.02);
+        cleanup(osc, i === 0 ? [lp, g] : []);
+      }
+    }
+
+    function playBrassLead(t, semi, beats, energy, addOctave) {
+      const freq = hz(semi);
+      const dur = Math.max(0.14, beats * beat * 0.88);
+      const lp = audio.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.Q.value = 1.35;
+      lp.frequency.setValueAtTime(850, t);
+      lp.frequency.exponentialRampToValueAtTime(4200 + energy * 1400, t + 0.026);
+      lp.frequency.exponentialRampToValueAtTime(2200 + energy * 600, t + dur);
+      const g = audio.createGain();
+      const peak = 0.175 + energy * 0.032;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.01);
+      g.gain.setValueAtTime(peak * 0.88, t + Math.min(0.06, dur * 0.4));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      lp.connect(g);
+      g.connect(s.master);
+
+      // Detuned sawtooth pair + triangle body
+      const sawA = audio.createOscillator();
+      sawA.type = "sawtooth";
+      sawA.frequency.setValueAtTime(freq, t);
+      sawA.detune.setValueAtTime(-8, t);
+      sawA.connect(lp);
+
+      const sawB = audio.createOscillator();
+      sawB.type = "sawtooth";
+      sawB.frequency.setValueAtTime(freq, t);
+      sawB.detune.setValueAtTime(8, t);
+      sawB.connect(lp);
+
+      const body = audio.createOscillator();
+      body.type = "triangle";
+      body.frequency.setValueAtTime(freq, t);
+      body.connect(lp);
+
+      sawA.start(t); sawB.start(t); body.start(t);
+      sawA.stop(t + dur + 0.025); sawB.stop(t + dur + 0.025); body.stop(t + dur + 0.025);
+      cleanup(sawA, [lp, g]);
+      cleanup(sawB, []);
+      cleanup(body, []);
+
+      // Octave-up brass layer in second half & climax
+      if (addOctave) {
+        const oct = audio.createOscillator();
+        const og = audio.createGain();
+        oct.type = "sawtooth";
+        oct.frequency.setValueAtTime(freq * 2, t);
+        oct.detune.setValueAtTime(5, t);
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.linearRampToValueAtTime(peak * (energy >= 1 ? 0.48 : 0.34), t + 0.014);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.92);
+        oct.connect(og);
+        og.connect(lp);
+        oct.start(t);
+        oct.stop(t + dur + 0.025);
+        cleanup(oct, [og]);
+      }
+    }
+
+    // Scheduler guard against tab throttling & bursts
     const now = audio.currentTime;
-    if (!Number.isFinite(nextNote) || !Number.isFinite(noteIndex) || nextNote < now - 0.1) {
+    if (!Number.isFinite(nextNote) || !Number.isFinite(noteIndex) || nextNote < now - 2.0) {
       nextNote = now + 0.05;
       noteIndex = 0;
     } else if (nextNote < now + 0.02) {
-      const skip = Math.ceil((now + 0.02 - nextNote) / (beat / 2));
-      nextNote += skip * beat / 2;
+      const skip = Math.ceil((now + 0.025 - nextNote) / stepDur);
+      nextNote += skip * stepDur;
       noteIndex += skip;
     }
-    const strength = [1, 0.42, 0.82, 0.42, 1, 0.42, 0.82, 0.42];
-    while (nextNote < now + 0.8) {
-      const step = ((noteIndex % 128) + 128) % 128;
+
+    const sleighPattern = [1.0, 0.42, 0.72, 0.46, 0.92, 0.42, 0.76, 0.46, 1.0, 0.42, 0.72, 0.46, 0.92, 0.48, 0.80, 0.52];
+    let guard = 0;
+    while (nextNote < now + 0.8 && guard++ < 32) {
+      const step = ((noteIndex % TOTAL_STEPS) + TOTAL_STEPS) % TOTAL_STEPS;
       const t = nextNote;
-      const k = step % 8;
-      const chord = s.chords[Math.floor(step / 8)];
-      for (const { at, n, beats } of s.notes) {
-        if (at * 2 !== step) continue;
-        const f = hz(n);
-        const accent = k % 2 === 0 ? 1 : 0.92;
-        const d = Math.min(1.15, Math.max(0.5, beats * beat * 0.95));
-        tone(f,        t, 0.145 * accent, d,     0.006);
-        tone(f * 2,    t, 0.029 * accent, 0.22,  0.003);
-        tone(f * 3.01, t, 0.010 * accent, 0.12,  0.002);
+      const bar = Math.floor(step / 16);        // 0..31
+      const stepInBar = step % 16;              // 0..15
+      const section = Math.floor(bar / 8);      // 0: bars 1-8, 1: 9-16, 2: 17-24, 3: 25-32
+      const halfStep = step % 256;              // 0..255 (16-bar chorus)
+      const chord = s.chords[bar % 16];
+      const transpose = bar >= 16 ? 2 : 0;      // +2 semitones in second half (bars 17-32)
+      const energy = section === 0 ? 0.35 : section === 1 ? 0.65 : section === 2 ? 0.85 : 1.0;
+      const isBuildBar = bar === 15;            // Bar 16: big snare build-up + riser into +2 key change
+      const isMiniBuild = bar === 7 || bar === 23 || bar === 31;
+
+      // 1. Crash cymbal every 8 bars (bars 1, 9, 17, 25)
+      if (bar % 8 === 0 && stepInBar === 0) {
+        playCrash(t, 0.2 + energy * 0.08);
       }
-      if (k === 0 || k === 4) tone(hz(chord[k / 4]), t, 0.106, 0.39, 0.012, "triangle");
-      if (k === 2 || k === 6) {
-        for (let j = 2; j < 5; j++) tone(hz(chord[j]), t + (j - 2) * 0.005, 0.034, 0.235, 0.009, "triangle");
+
+      // 2. Risers before sections
+      if (isBuildBar && stepInBar === 0) {
+        playRiser(t, stepDur * 15.5, 0.28);
+      } else if (isMiniBuild && stepInBar === 8) {
+        playRiser(t, stepDur * 7.8, 0.18 + energy * 0.06);
       }
-      bells(t, strength[k]);
-      nextNote += beat / 2;
+
+      // 3. Four-on-floor kick (skip last 2 beats of big build bar for dramatic drop)
+      if (stepInBar % 4 === 0 && !(isBuildBar && stepInBar >= 8)) {
+        playKick(t, 0.66 + energy * 0.12);
+      }
+
+      // 4. Snare + Clap on beats 2 & 4, plus snare build-ups and drum fills
+      if (isBuildBar) {
+        // Snare build-up: 8th notes bars 1-2, 16th notes bars 3-4 with rising pitch & gain
+        if ((stepInBar < 8 && stepInBar % 2 === 0) || stepInBar >= 8) {
+          const ramp = stepInBar / 15;
+          playSnare(t, 0.22 + ramp * 0.24, 0.95 + ramp * 0.35);
+          if (stepInBar === 4 || stepInBar === 12 || stepInBar === 14 || stepInBar === 15) {
+            playClap(t, 0.2 + ramp * 0.12);
+          }
+        }
+      } else {
+        if (stepInBar === 4 || stepInBar === 12) {
+          playSnare(t, 0.3 + energy * 0.08, 1);
+          playClap(t, 0.24 + energy * 0.08);
+        }
+        // Energetic drum fills at end of 8-bar sections (bars 8, 24, 32)
+        if (isMiniBuild && stepInBar >= 12) {
+          if (stepInBar === 13 || stepInBar === 14 || stepInBar === 15) {
+            const ramp = (stepInBar - 12) / 3;
+            playSnare(t, 0.24 + ramp * 0.16, 1.0 + ramp * 0.2);
+          }
+          if (stepInBar === 14) playKick(t, 0.52);
+        }
+      }
+
+      // 5. Open hi-hat on offbeats + closed hat groove in stronger sections
+      if (stepInBar % 4 === 2) {
+        playHat(t, true, 0.11 + energy * 0.05);
+      } else if (section >= 1 && stepInBar % 2 === 1) {
+        playHat(t, false, 0.045 + energy * 0.025);
+      }
+
+      // 6. Sleigh bells every 16th note with accents
+      playSleigh(t, sleighPattern[stepInBar] * (0.8 + energy * 0.25));
+
+      // 7. Bouncing eighth-note bass (root / octave / fifth / octave)
+      if (stepInBar % 2 === 0) {
+        const eighth = stepInBar / 2; // 0..7
+        const root = chord.bass + transpose;
+        const fifth = chord.fifth + transpose;
+        let bassNote = eighth % 2 === 0 ? (eighth === 4 ? fifth : root) : root + 12;
+        if (eighth === 6) bassNote = fifth;
+        if (eighth === 7 && bar === 15) bassNote = root + 11; // energetic lift into D major
+        playBass(t, bassNote, stepDur * 1.85, energy);
+      }
+
+      // 8. Offbeat brass chord stabs
+      if (stepInBar % 4 === 2 && !(isBuildBar && stepInBar >= 12)) {
+        playStab(t, chord.stab, transpose, energy);
+      }
+
+      // 9. Brass sawtooth lead melody (with octave layer in bars 17-32)
+      const note = s.melodyMap.get(halfStep);
+      if (note) {
+        playBrassLead(t, note.semi + transpose, note.beats, energy, bar >= 16);
+      }
+
+      nextNote += stepDur;
       noteIndex++;
     }
   }
@@ -5125,5 +5506,5 @@ if(texture2D(uWindowMask,vWindowUv).g<.25)discard;`)},v.customProgramCacheKey=()
   Object.defineProperty(window,'WinterLetter',{value:{getState:()=>structuredClone(state),exportHTML,getStats:()=>({scene,editorOpen,open:cardOpen,viewing,giftFlow:giftFlow?.getStats(),paused:tree.paused,elapsed:tree.elapsed,save:fileSave.getStats(),music:{enabled:state.music,playing:!!musicTimer&&audio?.state==='running',context:audio?.state||'unavailable'},viewport:viewport.getStats(),photoCount:photoImages.filter(Boolean).length,photoUpload:photoUpload.getStats(),storageProblem,pointCount:tree.points.length,treeRender:tree.getStats?.()||{renderer:'Canvas2D'},cardRender:cardHost?.getStats()}),seek:(t,clock)=>tree.seek(t,clock)},writable:false});
 })();
 </script>
-<a class="credit-footer" href="https://github.com/SteinaGate/dear-you" target="_blank" rel="noopener noreferrer">Dear You · 冬日来信 — SteinaGate</a>
+<footer style="position:fixed;right:12px;bottom:8px;z-index:20;pointer-events:auto;"><a href="https://github.com/SteinaGate/dear-you" target="_blank" rel="noopener noreferrer" style="font-size:11px;line-height:1.4;color:rgba(244,239,232,.62);text-decoration:none;letter-spacing:.02em;">Dear You · 冬日来信 — SteinaGate (Modified)</a></footer>
 </body></html>
